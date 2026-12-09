@@ -3,7 +3,7 @@ import { Link } from 'react-router-dom'
 import { useProgress, mutate } from '../hooks/useProgress'
 import { ALL_LABS, ALL_FLASHCARDS, COMPARISONS, TRAPS, GLOSSARY, ALL_MOCK_CONFIGS, ALL_QUESTIONS, EXAMS } from '../data'
 import { shuffle, formatDate, readinessLevel, accuracyColor } from '../utils'
-import { exportProgress, importProgress, resetProgress } from '../services/store'
+import { exportProgress, getProgressStorageStatus, importProgress, resetProgress } from '../services/store'
 import type { CertId } from '../types/content'
 
 export function Labs() {
@@ -14,13 +14,13 @@ export function Labs() {
     <div className="mx-auto max-w-3xl space-y-4">
       <h1 className="text-2xl font-bold">Cloud Labs</h1>
       <p className="text-sm text-[var(--muted)]">Guided simulated labs — no cloud account required. All outputs are simulated.</p>
-      <select value={cert} onChange={(e) => setCert(e.target.value as CertId | '')} className="rounded-lg border bg-[var(--panel)] px-3 py-1.5 text-sm">
+      <select aria-label="Lab certification filter" value={cert} onChange={(e) => setCert(e.target.value as CertId | '')} className="min-h-11 rounded-lg border bg-[var(--panel)] px-3 py-1.5 text-sm">
         <option value="">All labs</option><option value="aws">AWS ({ALL_LABS.filter(l=>l.cert==='aws').length})</option><option value="azure">Azure ({ALL_LABS.filter(l=>l.cert==='azure').length})</option>
       </select>
       <div className="space-y-2">
         {labs.map((l) => (
           <div key={l.id} className="rounded-lg border bg-[var(--panel)]">
-            <button onClick={() => setOpen(open === l.id ? null : l.id)} className="flex w-full items-center justify-between p-3 text-left text-sm font-medium">
+            <button type="button" aria-expanded={open === l.id} onClick={() => setOpen(open === l.id ? null : l.id)} className="flex min-h-11 w-full items-center justify-between p-3 text-left text-sm font-medium">
               <span>{l.title} <span className="text-xs text-[var(--muted)]">· {l.difficulty} · {l.estMinutes} min · {l.cert.toUpperCase()}</span></span><span>{open === l.id ? '−' : '+'}</span>
             </button>
             {open === l.id && (
@@ -71,7 +71,7 @@ export function Comparisons() {
   return (
     <div className="mx-auto max-w-4xl space-y-4">
       <h1 className="text-2xl font-bold">Service Comparison Academy</h1>
-      <select value={cert} onChange={(e) => setCert(e.target.value as CertId | '')} className="rounded-lg border bg-[var(--panel)] px-3 py-1.5 text-sm">
+      <select aria-label="Comparison certification filter" value={cert} onChange={(e) => setCert(e.target.value as CertId | '')} className="min-h-11 rounded-lg border bg-[var(--panel)] px-3 py-1.5 text-sm">
         <option value="">All comparisons</option><option value="aws">AWS</option><option value="azure">Azure</option>
       </select>
       {items.map((c) => (
@@ -122,27 +122,32 @@ export function Flashcards() {
     <div className="mx-auto max-w-2xl space-y-4">
       <h1 className="text-2xl font-bold">Flashcards</h1>
       <div className="flex flex-wrap gap-2">
-        <select value={cert} onChange={(e) => { setCert(e.target.value as CertId | ''); setIdx(0); setFlipped(false) }} className="rounded-lg border bg-[var(--panel)] px-3 py-1.5 text-sm">
+        <label className="text-sm">Certification
+        <select aria-label="Flashcard certification" value={cert} onChange={(e) => { setCert(e.target.value as CertId | ''); setTopic(''); setIdx(0); setFlipped(false) }} className="ml-2 min-h-11 rounded-lg border bg-[var(--panel)] px-3 py-1.5 text-sm">
           <option value="">Both</option><option value="aws">AWS</option><option value="azure">Azure</option>
         </select>
-        <select value={topic} onChange={(e) => { setTopic(e.target.value); setIdx(0); setFlipped(false) }} className="rounded-lg border bg-[var(--panel)] px-3 py-1.5 text-sm">
+        </label>
+        <label className="text-sm">Topic
+        <select aria-label="Flashcard topic" value={topic} onChange={(e) => { setTopic(e.target.value); setIdx(0); setFlipped(false) }} className="ml-2 min-h-11 rounded-lg border bg-[var(--panel)] px-3 py-1.5 text-sm">
           <option value="">All topics</option>
           {[...new Set(ALL_FLASHCARDS.filter((f) => !cert || f.cert === cert).map((f) => f.topic))].map((t) => <option key={t} value={t}>{t}</option>)}
         </select>
-        <button onClick={() => { setIdx(Math.floor(Math.random() * cards.length)); setFlipped(false) }} className="rounded-lg border px-3 py-1.5 text-sm">Shuffle</button>
+        </label>
+        <button type="button" onClick={() => { setIdx(Math.floor(Math.random() * cards.length)); setFlipped(false) }} className="min-h-11 rounded-lg border px-3 py-1.5 text-sm">Shuffle</button>
         <span className="self-center text-xs text-[var(--muted)]">{cards.length} cards</span>
       </div>
+      {!card && <p className="rounded-lg border bg-[var(--panel)] p-4 text-sm text-[var(--muted)]">No flashcards match this filter.</p>}
       {card && (
         <>
-          <div onClick={() => setFlipped(!flipped)} className="flex h-64 cursor-pointer items-center justify-center rounded-xl border bg-[var(--panel)] p-6 text-center">
+          <button type="button" aria-label={flipped ? 'Show flashcard question' : 'Reveal flashcard answer'} aria-pressed={flipped} onClick={() => setFlipped(!flipped)} className="flex min-h-64 w-full items-center justify-center rounded-xl border bg-[var(--panel)] p-6 text-center">
             {flipped ? <div className="text-sm">{card.back}</div> : <div className="text-lg font-semibold">{card.front}</div>}
-          </div>
+          </button>
           <div className="text-xs text-[var(--muted)]">{card.topic} · {card.cert.toUpperCase()}</div>
           <div className="flex gap-2">
-            <button onClick={() => mark('known')} className="flex-1 rounded-lg bg-emerald-600 py-2 text-sm font-semibold text-white">Know it</button>
-            <button onClick={() => mark('learning')} className="flex-1 rounded-lg bg-amber-600 py-2 text-sm font-semibold text-white">Still learning</button>
-            <button onClick={() => { setIdx(idx - 1); setFlipped(false) }} className="rounded-lg border px-4 py-2 text-sm">←</button>
-            <button onClick={() => { setIdx(idx + 1); setFlipped(false) }} className="rounded-lg border px-4 py-2 text-sm">→</button>
+            <button type="button" onClick={() => mark('known')} className="min-h-11 flex-1 rounded-lg bg-emerald-600 py-2 text-sm font-semibold text-white">Know it</button>
+            <button type="button" onClick={() => mark('learning')} className="min-h-11 flex-1 rounded-lg bg-amber-600 py-2 text-sm font-semibold text-white">Still learning</button>
+            <button type="button" aria-label="Previous flashcard" onClick={() => { setIdx(idx - 1); setFlipped(false) }} className="min-h-11 min-w-11 rounded-lg border px-4 py-2 text-sm">←</button>
+            <button type="button" aria-label="Next flashcard" onClick={() => { setIdx(idx + 1); setFlipped(false) }} className="min-h-11 min-w-11 rounded-lg border px-4 py-2 text-sm">→</button>
           </div>
           <div className="text-xs text-[var(--muted)]">Card {idx % cards.length + 1}/{cards.length}</div>
         </>
@@ -159,8 +164,8 @@ export function Glossary() {
     <div className="mx-auto max-w-4xl space-y-4">
       <h1 className="text-2xl font-bold">Cloud Glossary</h1>
       <div className="flex gap-2">
-        <input value={q} onChange={(e) => setQ(e.target.value)} placeholder="Search terms…" className="flex-1 rounded-lg border bg-[var(--panel)] px-3 py-2 text-sm" />
-        <select value={cert} onChange={(e) => setCert(e.target.value as CertId | '')} className="rounded-lg border bg-[var(--panel)] px-3 py-2 text-sm">
+        <input type="search" aria-label="Search glossary terms" value={q} onChange={(e) => setQ(e.target.value)} placeholder="Search terms…" className="min-h-11 flex-1 rounded-lg border bg-[var(--panel)] px-3 py-2 text-sm" />
+        <select aria-label="Glossary certification filter" value={cert} onChange={(e) => setCert(e.target.value as CertId | '')} className="min-h-11 rounded-lg border bg-[var(--panel)] px-3 py-2 text-sm">
           <option value="">All</option><option value="aws">AWS</option><option value="azure">Azure</option>
         </select>
       </div>
@@ -189,7 +194,7 @@ export function Traps() {
     <div className="mx-auto max-w-3xl space-y-4">
       <h1 className="text-2xl font-bold">Examination Trap Academy</h1>
       <p className="text-sm text-[var(--muted)]">Learn how requirement keywords steer service selection — not guessing tricks.</p>
-      <select value={cert} onChange={(e) => setCert(e.target.value as CertId | '')} className="rounded-lg border bg-[var(--panel)] px-3 py-1.5 text-sm">
+      <select aria-label="Exam traps certification filter" value={cert} onChange={(e) => setCert(e.target.value as CertId | '')} className="min-h-11 rounded-lg border bg-[var(--panel)] px-3 py-1.5 text-sm">
         <option value="">All</option><option value="aws">AWS</option><option value="azure">Azure</option>
       </select>
       <div className="space-y-3">
@@ -224,22 +229,22 @@ export function Plans() {
       <h1 className="text-2xl font-bold">Personalized Study Plans</h1>
       <div className="grid gap-4 rounded-xl border bg-[var(--panel)] p-4 sm:grid-cols-4">
         <label className="text-sm">Certification
-          <select value={cert} onChange={(e) => setCert(e.target.value as CertId | 'both')} className="mt-1 w-full rounded border bg-[var(--panel)] px-2 py-1.5">
+          <select aria-label="Plan certification" value={cert} onChange={(e) => setCert(e.target.value as CertId | 'both')} className="mt-1 min-h-11 w-full rounded border bg-[var(--panel)] px-2 py-1.5">
             <option value="both">Both</option><option value="aws">AWS</option><option value="azure">Azure</option>
           </select></label>
         <label className="text-sm">Daily minutes
-          <select value={minutes} onChange={(e) => setMinutes(+e.target.value)} className="mt-1 w-full rounded border bg-[var(--panel)] px-2 py-1.5">
+          <select aria-label="Daily study minutes" value={minutes} onChange={(e) => setMinutes(Number(e.target.value))} className="mt-1 min-h-11 w-full rounded border bg-[var(--panel)] px-2 py-1.5">
             {[15,30,45,60,90].map((m) => <option key={m}>{m}</option>)}
           </select></label>
         <label className="text-sm">Plan length
-          <select value={days} onChange={(e) => setDays(+e.target.value)} className="mt-1 w-full rounded border bg-[var(--panel)] px-2 py-1.5">
-            {[7,14,21,30].map((d) => <option key={d}>{d} days</option>)}
+          <select aria-label="Plan length" value={days} onChange={(e) => setDays(Number(e.target.value))} className="mt-1 min-h-11 w-full rounded border bg-[var(--panel)] px-2 py-1.5">
+            {[7,14,21,30].map((d) => <option key={d} value={d}>{d} days</option>)}
           </select></label>
         <div className="flex items-end">
-          <button onClick={() => mutate((s) => { s.studyPlan = { cert, dailyMinutes: minutes, startDate: new Date().toISOString().slice(0,10), completedDays: {}, currentDay: 0 } })} className="w-full rounded-lg bg-aws-500 py-2 text-sm font-semibold text-black">Start plan</button>
+          <button type="button" onClick={() => mutate((s) => { s.studyPlan = { cert, dailyMinutes: minutes, startDate: new Date().toISOString().slice(0,10), durationDays: days, completedDays: {}, currentDay: 0 } })} className="min-h-11 w-full rounded-lg bg-aws-500 py-2 text-sm font-semibold text-black">Start plan</button>
         </div>
       </div>
-      {plan && <div className="rounded-lg border border-emerald-500/40 bg-[var(--panel)] p-3 text-sm">Active plan: {plan.cert} · {plan.dailyMinutes} min/day · started {formatDate(new Date(plan.startDate).getTime())} · day {plan.currentDay + 1}</div>}
+      {plan && <div className="rounded-lg border border-emerald-500/40 bg-[var(--panel)] p-3 text-sm">Active plan: {plan.cert} · {plan.dailyMinutes} min/day · {plan.durationDays ?? 14} days · started {formatDate(new Date(plan.startDate).getTime())} · day {plan.currentDay + 1}</div>}
       <div>
         <h2 className="mb-2 font-semibold">Suggested schedule ({lessons.length} lessons, ~{perDay}/day)</h2>
         <div className="space-y-1 text-sm">
@@ -273,7 +278,7 @@ export function Guides() {
               <li>Exam traps: <Link className="underline" to="/traps">review</Link></li>
               <li>Readiness check: <Link className="underline" to="/readiness">assess</Link></li>
             </ul>
-            <button onClick={() => window.print()} className="mt-3 rounded-lg border px-3 py-1.5 text-sm">Print guide</button>
+            <button type="button" onClick={() => window.print()} className="mt-3 min-h-11 rounded-lg border px-3 py-1.5 text-sm">Print guide</button>
           </div>
         ))}
       </div>
@@ -370,6 +375,15 @@ function Card({ label, value, cls }: { label: string; value: React.ReactNode; cl
 export function Settings() {
   const p = useProgress()
   const [importMsg, setImportMsg] = useState('')
+  const storageStatus = getProgressStorageStatus()
+  const importFile = async (file: File | undefined) => {
+    if (!file) return
+    try {
+      setImportMsg(importProgress(await file.text()) ? 'Progress imported successfully.' : 'Import failed. The file is not valid progress data.')
+    } catch {
+      setImportMsg('Import failed. The selected file could not be read.')
+    }
+  }
   return (
     <div className="mx-auto max-w-2xl space-y-5">
       <h1 className="text-2xl font-bold">Settings</h1>
@@ -390,13 +404,14 @@ export function Settings() {
       <div className="rounded-xl border bg-[var(--panel)] p-4">
         <h2 className="mb-3 font-semibold">Progress data</h2>
         <div className="flex flex-wrap gap-2">
-          <button onClick={() => { const b = document.createElement('a'); b.href = URL.createObjectURL(new Blob([exportProgress()], { type: 'application/json' })); b.download = 'cca-progress.json'; b.click() }} className="rounded-lg border px-3 py-1.5 text-sm">Export JSON</button>
-          <label className="cursor-pointer rounded-lg border px-3 py-1.5 text-sm">Import JSON
-            <input type="file" accept=".json" className="hidden" onChange={(e) => { const f = e.target.files?.[0]; if (!f) return; f.text().then((t) => setImportMsg(importProgress(t) ? 'Imported ✓' : 'Import failed')) }} /></label>
-          <button onClick={() => { if (confirm('Reset AWS progress only?')) resetProgress('aws') }} className="rounded-lg border px-3 py-1.5 text-sm">Reset AWS</button>
-          <button onClick={() => { if (confirm('Reset ALL progress? This cannot be undone.')) resetProgress() }} className="rounded-lg border border-red-500 px-3 py-1.5 text-sm text-red-500">Reset all</button>
+          <button type="button" onClick={() => { const url = URL.createObjectURL(new Blob([exportProgress()], { type: 'application/json' })); const link = document.createElement('a'); link.href = url; link.download = 'cca-progress.json'; link.click(); window.setTimeout(() => URL.revokeObjectURL(url), 0) }} className="min-h-11 rounded-lg border px-3 py-1.5 text-sm">Export JSON</button>
+          <label className="block min-w-56 rounded-lg border p-3 text-sm">Import JSON
+            <input aria-label="Import progress JSON" type="file" accept=".json,application/json" className="mt-2 block w-full text-xs" onChange={(e) => { void importFile(e.target.files?.[0]); e.currentTarget.value = '' }} /></label>
+          <button type="button" onClick={() => { if (confirm('Reset AWS progress only?')) resetProgress('aws') }} className="min-h-11 rounded-lg border px-3 py-1.5 text-sm">Reset AWS</button>
+          <button type="button" onClick={() => { if (confirm('Reset ALL progress? This cannot be undone.')) resetProgress() }} className="min-h-11 rounded-lg border border-red-500 px-3 py-1.5 text-sm text-red-500">Reset all</button>
         </div>
-        {importMsg && <p className="mt-2 text-sm">{importMsg}</p>}
+        {importMsg && <p className="mt-2 text-sm" role="status">{importMsg}</p>}
+        {storageStatus && <p className="mt-2 rounded border border-amber-500/40 p-3 text-sm text-amber-600" role="status">{storageStatus}</p>}
       </div>
       <div className="rounded-lg border bg-[var(--panel)] p-4 text-xs text-[var(--muted)]">
         <b>Disclaimer:</b> Cloud Certification Academy is an independent educational platform developed by SFahim Dev Studio. It is not affiliated with, endorsed by, or sponsored by Amazon Web Services or Microsoft. Practice questions are original and generated from publicly available documentation; they are not actual exam questions. Certification exams may change without notice.

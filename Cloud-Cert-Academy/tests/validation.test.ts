@@ -2,7 +2,6 @@ import { describe, it, expect } from 'vitest'
 import { ALL_QUESTIONS, ALL_MOCK_CONFIGS, ALL_DOMAINS, ALL_LESSONS, ALL_LABS, ALL_FLASHCARDS, COMPARISONS, TRAPS, GLOSSARY } from '../src/data'
 import { shuffle } from '../src/utils'
 import { AWS_QUESTIONS } from '../src/data/aws/questions'
-import { AZURE_QUESTIONS } from '../src/data/azure/questions'
 
 describe('content validation', () => {
   it('has unique question IDs', () => {

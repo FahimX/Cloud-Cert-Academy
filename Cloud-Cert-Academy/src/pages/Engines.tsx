@@ -8,18 +8,20 @@ import { cn } from '../utils'
 
 function useQuestionPool(opts: { cert?: CertId; ids?: string[]; bookmarked?: boolean; incorrectOnly?: boolean; highPriority?: boolean }) {
   const p = useProgress()
+  const bookmarkState = opts.bookmarked ? p.bookmarks : null
+  const attemptState = opts.incorrectOnly ? p.attempts : null
   return useMemo(() => {
     let qs = ALL_QUESTIONS
     if (opts.cert) qs = qs.filter((q) => q.cert === opts.cert)
     if (opts.ids) qs = qs.filter((q) => opts.ids!.includes(q.id))
-    if (opts.bookmarked) qs = qs.filter((q) => p.bookmarks[q.id])
+    if (bookmarkState) qs = qs.filter((q) => bookmarkState[q.id])
     if (opts.highPriority) qs = qs.filter((q) => q.priority === 'high')
-    if (opts.incorrectOnly) {
-      const wrong = new Set(p.attempts.filter((a) => !a.correct).map((a) => a.questionId))
+    if (attemptState) {
+      const wrong = new Set(attemptState.filter((attempt) => !attempt.correct).map((attempt) => attempt.questionId))
       qs = qs.filter((q) => wrong.has(q.id))
     }
     return qs
-  }, [p, opts.cert, opts.ids, opts.bookmarked, opts.highPriority, opts.incorrectOnly])
+  }, [opts.cert, opts.ids, opts.highPriority, bookmarkState, attemptState])
 }
 
 function QuestionCard({ q, onNext, index, total }: { q: Question; onNext: () => void; index: number; total: number }) {
@@ -46,8 +48,8 @@ function QuestionCard({ q, onNext, index, total }: { q: Question; onNext: () => 
       <div className="flex items-center justify-between text-xs text-[var(--muted)]">
         <span>Question {index + 1} of {total} · {q.cert.toUpperCase()} {q.domainId} · {q.difficulty} · {q.type}</span>
         <div className="flex gap-2">
-          <button onClick={() => mutate((s) => { s.bookmarks[q.id] = !bookmark })} className={cn('rounded border px-2 py-0.5', bookmark && 'border-aws-500 text-aws-500')}>{bookmark ? '★' : '☆'}</button>
-          <button onClick={() => { const r = prompt('Report reason:'); if (r) mutate((s) => { s.reported[q.id] = r }) }} className="rounded border px-2 py-0.5">⚑</button>
+          <button type="button" aria-label={bookmark ? 'Remove bookmark' : 'Bookmark question'} onClick={() => mutate((s) => { s.bookmarks[q.id] = !bookmark })} className={cn('min-h-11 min-w-11 rounded border px-2 py-1', bookmark && 'border-aws-500 text-aws-500')}>{bookmark ? '★' : '☆'}</button>
+          <button type="button" aria-label="Report question" onClick={() => { const reason = prompt('Report reason:'); if (reason) mutate((s) => { s.reported[q.id] = reason }) }} className="min-h-11 min-w-11 rounded border px-2 py-1">⚑</button>
         </div>
       </div>
       <div className="rounded-xl border bg-[var(--panel)] p-5">
@@ -59,7 +61,7 @@ function QuestionCard({ q, onNext, index, total }: { q: Question; onNext: () => 
             const isSel = selected.includes(ci)
             const isCorrect = correctSet.has(ci)
             return (
-              <button key={ci}
+              <button key={ci} type="button"
                 onClick={() => {
                   if (revealed) return
                   setSelected((prev) => q.type === 'multi' ? (prev.includes(ci) ? prev.filter((x) => x !== ci) : [...prev, ci]) : [ci])
@@ -78,7 +80,7 @@ function QuestionCard({ q, onNext, index, total }: { q: Question; onNext: () => 
             )
           })}
         </div>
-        {!revealed && <button onClick={submit} disabled={selected.length === 0} className="mt-4 rounded-lg bg-aws-500 px-4 py-2 text-sm font-semibold text-black disabled:opacity-40">Submit answer</button>}
+        {!revealed && <button type="button" onClick={submit} disabled={selected.length === 0} className="mt-4 min-h-11 rounded-lg bg-aws-500 px-4 py-2 text-sm font-semibold text-black disabled:opacity-40">Submit answer</button>}
         {revealed && (
           <div className="mt-4 space-y-3 border-t pt-4 text-sm">
             <div className={`font-bold ${allCorrect ? 'text-emerald-500' : 'text-red-500'}`}>{allCorrect ? 'Correct!' : 'Incorrect.'}</div>
@@ -88,7 +90,7 @@ function QuestionCard({ q, onNext, index, total }: { q: Question; onNext: () => 
             </div>
             <div className="text-xs text-[var(--muted)]">Source: <a className="underline" href={q.source.url} target="_blank" rel="noreferrer">{q.source.label} ↗</a> · verified {q.verifiedAt}</div>
             {lesson && <div className="text-xs">Related lesson: <Link className="text-az-400 underline" to={`/courses/${lesson.id}`}>{lesson.title}</Link></div>}
-            <button onClick={onNext} className="rounded-lg bg-aws-500 px-4 py-2 text-sm font-semibold text-black">Next question →</button>
+            <button type="button" onClick={onNext} className="min-h-11 rounded-lg bg-aws-500 px-4 py-2 text-sm font-semibold text-black">Next question →</button>
           </div>
         )}
       </div>
@@ -101,18 +103,22 @@ export function Practice() {
   const [mode, setMode] = useState<'all' | 'incorrect' | 'bookmarks' | 'high'>('all')
   const [idx, setIdx] = useState(0)
   const pool = useQuestionPool({ cert: cert || undefined, incorrectOnly: mode === 'incorrect', bookmarked: mode === 'bookmarks', highPriority: mode === 'high' })
-  const [order] = useState(() => shuffle(pool.map((_, i) => i)))
+  const order = useMemo(() => shuffle(pool.map((_, i) => i)), [pool])
   const q = pool[order[idx % Math.max(order.length, 1)]]
   if (!q) return <div className="p-6">No questions match this filter.</div>
   return (
     <div className="space-y-4">
       <div className="flex flex-wrap items-center gap-2">
-        <select value={cert} onChange={(e) => { setCert(e.target.value as CertId | ''); setIdx(0) }} className="rounded-lg border bg-[var(--panel)] px-3 py-1.5 text-sm">
+        <label className="text-sm">Certification
+          <select aria-label="Certification filter" value={cert} onChange={(e) => { setCert(e.target.value as CertId | ''); setIdx(0) }} className="ml-2 min-h-11 rounded-lg border bg-[var(--panel)] px-3 py-1.5 text-sm">
           <option value="">Both certifications</option><option value="aws">AWS CLF-C02</option><option value="azure">Azure AI-200</option>
-        </select>
-        <select value={mode} onChange={(e) => { setMode(e.target.value as typeof mode); setIdx(0) }} className="rounded-lg border bg-[var(--panel)] px-3 py-1.5 text-sm">
+          </select>
+        </label>
+        <label className="text-sm">Question set
+        <select aria-label="Question set filter" value={mode} onChange={(e) => { setMode(e.target.value as typeof mode); setIdx(0) }} className="ml-2 min-h-11 rounded-lg border bg-[var(--panel)] px-3 py-1.5 text-sm">
           <option value="all">All questions</option><option value="incorrect">Incorrect only</option><option value="bookmarks">Bookmarked</option><option value="high">Must-know (high priority)</option>
         </select>
+        </label>
         <span className="text-xs text-[var(--muted)]">{pool.length} questions</span>
       </div>
       <QuestionCard key={q.id + idx} q={q} index={idx % order.length} total={pool.length} onNext={() => setIdx((i) => i + 1)} />
