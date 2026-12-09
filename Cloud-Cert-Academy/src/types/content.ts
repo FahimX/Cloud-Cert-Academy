@@ -202,6 +202,7 @@ export interface ProgressState {
     targetDate?: string
     dailyMinutes: number
     startDate: string
+    durationDays?: number
     completedDays: Record<string, string[]> // date -> lesson ids done
     currentDay: number
   } | null

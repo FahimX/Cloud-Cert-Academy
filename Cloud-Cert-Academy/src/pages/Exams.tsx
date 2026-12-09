@@ -1,10 +1,11 @@
-import { useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import { Link, useParams } from 'react-router-dom'
 import { useProgress, mutate } from '../hooks/useProgress'
-import { ALL_QUESTIONS, ALL_MOCK_CONFIGS } from '../data'
+import { ALL_MOCK_CONFIGS } from '../data'
 import type { MockConfig, Question } from '../types/content'
-import { shuffle, formatTime } from '../utils'
+import { formatTime } from '../utils'
 import { cn } from '../utils'
+import { buildExamQuestions, computeExamResult, remapExamQuestion } from '../utils/exams'
 
 export function ExamList() {
   const p = useProgress()
@@ -37,44 +38,9 @@ export function ExamList() {
   )
 }
 
-function buildExamQuestions(cfg: MockConfig): Question[] {
-  let pool = ALL_QUESTIONS.filter((q) => q.cert === cfg.cert && q.verified !== false)
-  if (cfg.domainFilter?.length) pool = pool.filter((q) => cfg.domainFilter!.includes(q.domainId))
-  if (cfg.difficultyFilter?.length) pool = pool.filter((q) => cfg.difficultyFilter!.includes(q.difficulty))
-  if (cfg.unseenOnly) {
-    const seen = new Set(useProgressSafe().attempts.map((a) => a.questionId))
-    const unseen = pool.filter((q) => !seen.has(q.id))
-    if (unseen.length >= (cfg.questionCount ?? 40)) pool = unseen
-  }
-  // domain-weighted sampling
-  const target = cfg.questionCount ?? 50
-  const byDomain = new Map<string, Question[]>()
-  pool.forEach((q) => { if (!byDomain.has(q.domainId)) byDomain.set(q.domainId, []); byDomain.get(q.domainId)!.push(q) })
-  const picked: Question[] = []
-  const domains = [...byDomain.keys()]
-  while (picked.length < target && domains.length) {
-    for (const d of domains) {
-      const arr = byDomain.get(d)!
-      if (arr.length && picked.length < target) picked.push(arr.splice(Math.floor(Math.random() * arr.length), 1)[0])
-    }
-    if (domains.every((d) => byDomain.get(d)!.length === 0)) break
-  }
-  return shuffle(picked)
-}
-
-// answers must map to shuffled choices — rebuild properly
-function remap(q: Question): Question {
-  const order = shuffle(q.choices.map((_, i) => i))
-  const newChoices = order.map((i) => q.choices[i])
-  const newAnswer = q.answer.map((ai) => order.indexOf(ai)).sort((a, b) => a - b)
-  const newNotes = order.map((i) => q.choiceNotes[i])
-  return { ...q, choices: newChoices, choiceNotes: newNotes, answer: newAnswer }
-}
-
-function useProgressSafe() { return useProgress() }
-
 export function ExamRunner() {
   const { id } = useParams()
+  const progress = useProgress()
   const cfg = ALL_MOCK_CONFIGS.find((m) => m.id === id)
   const [qs, setQs] = useState<Question[] | null>(null)
   const [answers, setAnswers] = useState<Record<string, number[]>>({})
@@ -82,46 +48,85 @@ export function ExamRunner() {
   const [idx, setIdx] = useState(0)
   const [secLeft, setSecLeft] = useState(0)
   const [done, setDone] = useState(false)
-  const [result, setResult] = useState<ReturnType<typeof computeResult> | null>(null)
-  const startRef = useRef(Date.now())
+  const [result, setResult] = useState<ReturnType<typeof computeExamResult> | null>(null)
+  const [run, setRun] = useState(0)
+  const startRef = useRef(0)
+  const doneRef = useRef(false)
+  const answersRef = useRef(answers)
+  const flaggedRef = useRef(flagged)
+  const questionsRef = useRef(qs)
+  const attemptsRef = useRef(progress.attempts)
+  useEffect(() => {
+    answersRef.current = answers
+    flaggedRef.current = flagged
+    questionsRef.current = qs
+    attemptsRef.current = progress.attempts
+  }, [answers, flagged, qs, progress.attempts])
 
   useEffect(() => {
-    if (!cfg || qs) return
-    const built = buildExamQuestions(cfg).map(remap)
+    if (!cfg) return
+    const built = buildExamQuestions(cfg, attemptsRef.current).map(remapExamQuestion)
     setQs(built)
     setSecLeft((cfg.timeLimitMin ?? 90) * 60)
     startRef.current = Date.now()
-  }, [cfg, qs])
+    doneRef.current = false
+  }, [cfg, run])
 
-  useEffect(() => {
-    if (!qs || done) return
-    const t = setInterval(() => setSecLeft((s) => {
-      if (s <= 1) { finish(); return 0 }
-      return s - 1
-    }), 1000)
-    return () => clearInterval(t)
-  }, [qs, done])
-
-  if (!cfg) return <div>Exam config not found.</div>
-  if (!qs) return <div className="p-6">Building exam…</div>
-
-  const q = qs[idx]
-  const finish = () => {
-    if (done) return
+  const finish = useCallback(() => {
+    const currentQuestions = questionsRef.current
+    if (!cfg || !currentQuestions || doneRef.current) return
+    doneRef.current = true
+    const currentAnswers = answersRef.current
+    const currentFlagged = flaggedRef.current
     setDone(true)
-    const r = computeResult(cfg, qs, answers, flagged, startRef.current)
+    const r = computeExamResult(cfg, currentQuestions, currentAnswers, currentFlagged, startRef.current)
     setResult(r)
     mutate((s) => {
       s.mockHistory.push(r)
-      Object.entries(answers).forEach(([qid, sel]) => {
-        const qq = qs.find((x) => x.id === qid)!
-        const ok = sel.length === qq.answer.length && sel.every((i) => qq.answer.includes(i))
-        s.attempts.push({ questionId: qid, cert: cfg.cert, correct: ok, firstTry: !s.attempts.some((a) => a.questionId === qid && a.correct), timeMs: 0, at: Date.now(), mode: 'mock', mockId: cfg.id, selected: sel })
+      Object.entries(currentAnswers).forEach(([qid, selected]) => {
+        const question = currentQuestions.find((item) => item.id === qid)
+        if (!question) return
+        const correct = selected.length === question.answer.length && selected.every((choice) => question.answer.includes(choice))
+        s.attempts.push({
+          questionId: qid,
+          cert: cfg.cert,
+          correct,
+          firstTry: !s.attempts.some((attempt) => attempt.questionId === qid && attempt.correct),
+          timeMs: 0,
+          at: Date.now(),
+          mode: 'mock',
+          mockId: cfg.id,
+          selected,
+        })
       })
     })
-  }
+  }, [cfg])
 
-  if (done && result) return <ExamReview cfg={cfg} result={result} qs={qs} answers={answers} onRetake={() => { setQs(null); setAnswers({}); setFlagged(new Set()); setIdx(0); setDone(false); setResult(null) }} />
+  useEffect(() => {
+    if (!qs?.length || done) return
+    const t = setInterval(() => setSecLeft((seconds) => Math.max(0, seconds - 1)), 1000)
+    return () => clearInterval(t)
+  }, [qs, done])
+
+  useEffect(() => {
+    if (qs?.length && !done && secLeft === 0) finish()
+  }, [qs, done, secLeft, finish])
+
+  if (!cfg) return <div>Exam config not found.</div>
+  if (!qs) return <div className="p-6">Building exam…</div>
+  if (qs.length === 0) return <div className="rounded-lg border bg-[var(--panel)] p-6 text-sm" role="status">No eligible questions are available for this exam configuration.</div>
+
+  const q = qs[idx]
+  if (done && result) return <ExamReview cfg={cfg} result={result} qs={qs} answers={answers} onRetake={() => {
+    setQs(null)
+    setAnswers({})
+    setFlagged(new Set())
+    setIdx(0)
+    setDone(false)
+    doneRef.current = false
+    setResult(null)
+    setRun((current) => current + 1)
+  }} />
 
   const sel = answers[q.id] ?? []
   const toggle = (ci: number) => {
@@ -138,9 +143,9 @@ export function ExamRunner() {
     <div className="mx-auto max-w-4xl">
       <div className="mb-3 flex items-center justify-between">
         <div className="text-sm font-semibold">{cfg.name}</div>
-        <div className={cn('font-mono text-lg font-bold', secLeft < 300 && 'text-red-500')}>{formatTime(secLeft)}</div>
+        <div className={cn('font-mono text-lg font-bold', secLeft < 300 && 'text-red-500')} role="timer" aria-label="Time remaining">{formatTime(secLeft)}</div>
       </div>
-      <div className="mb-3 h-1.5 rounded bg-[var(--panel-2)]"><div className="h-1.5 rounded bg-aws-500" style={{ width: `${((idx + 1) / qs.length) * 100}%` }} /></div>
+      <div className="mb-3 h-1.5 rounded bg-[var(--panel-2)]" role="progressbar" aria-label="Exam progress" aria-valuemin={1} aria-valuemax={qs.length} aria-valuenow={idx + 1}><div className="h-1.5 rounded bg-aws-500" style={{ width: `${((idx + 1) / qs.length) * 100}%` }} /></div>
       <div className="grid gap-4 lg:grid-cols-[1fr_200px]">
         <div className="rounded-xl border bg-[var(--panel)] p-5">
           <div className="mb-2 text-xs text-[var(--muted)]">Question {idx + 1}/{qs.length} · {q.domainId} · {q.difficulty}</div>
@@ -148,28 +153,33 @@ export function ExamRunner() {
           {q.answer.length > 1 && <p className="mt-1 text-xs text-[var(--muted)]">Multiple response — select all that apply.</p>}
           <div className="mt-4 space-y-2">
             {q.choices.map((c, i) => (
-              <button key={i} onClick={() => toggle(i)} className={cn('block w-full rounded-lg border px-4 py-2.5 text-left text-sm', sel.includes(i) ? 'border-aws-500 bg-aws-500/10' : 'hover:bg-[var(--panel-2)]')}>
+              <button key={i} type="button" aria-pressed={sel.includes(i)} onClick={() => toggle(i)} className={cn('block min-h-11 w-full rounded-lg border px-4 py-2.5 text-left text-sm', sel.includes(i) ? 'border-aws-500 bg-aws-500/10' : 'hover:bg-[var(--panel-2)]')}>
                 <span className="mr-2 font-mono text-xs text-[var(--muted)]">{String.fromCharCode(65 + i)}</span>{c}
               </button>
             ))}
           </div>
           <div className="mt-4 flex gap-2">
-            <button disabled={idx === 0} onClick={() => setIdx(idx - 1)} className="rounded-lg border px-3 py-1.5 text-sm disabled:opacity-40">← Prev</button>
-            <button onClick={() => setIdx(Math.min(idx + 1, qs.length - 1))} className="rounded-lg border px-3 py-1.5 text-sm">Next →</button>
-            <button onClick={() => setFlagged((f) => { const n = new Set(f); n.has(q.id) ? n.delete(q.id) : n.add(q.id); return n })} className={cn('rounded-lg border px-3 py-1.5 text-sm', flagged.has(q.id) && 'border-amber-500 text-amber-500')}>⚑</button>
+            <button type="button" disabled={idx === 0} onClick={() => setIdx(idx - 1)} className="min-h-11 rounded-lg border px-3 py-1.5 text-sm disabled:opacity-40">← Prev</button>
+            <button type="button" onClick={() => setIdx(Math.min(idx + 1, qs.length - 1))} className="min-h-11 rounded-lg border px-3 py-1.5 text-sm">Next →</button>
+            <button type="button" aria-label={flagged.has(q.id) ? 'Unflag question' : 'Flag question'} aria-pressed={flagged.has(q.id)} onClick={() => setFlagged((current) => {
+              const next = new Set(current)
+              if (next.has(q.id)) next.delete(q.id)
+              else next.add(q.id)
+              return next
+            })} className={cn('min-h-11 min-w-11 rounded-lg border px-3 py-1.5 text-sm', flagged.has(q.id) && 'border-amber-500 text-amber-500')}>⚑</button>
             <div className="flex-1" />
-            <button onClick={() => { if (confirm('Submit exam? Unanswered count as incorrect.')) finish() }} className="rounded-lg bg-emerald-600 px-4 py-1.5 text-sm font-semibold text-white">Submit</button>
+            <button type="button" onClick={() => { if (confirm('Submit exam? Unanswered count as incorrect.')) finish() }} className="min-h-11 rounded-lg bg-emerald-600 px-4 py-1.5 text-sm font-semibold text-white">Submit</button>
           </div>
         </div>
         <div className="rounded-xl border bg-[var(--panel)] p-3">
           <div className="mb-2 text-xs font-semibold">Navigation</div>
           <div className="grid grid-cols-5 gap-1">
-            {qs.map((qq, i) => {
-              const a = answers[qq.id]
-              return <button key={qq.id} onClick={() => setIdx(i)} className={cn('h-7 rounded text-[10px]',
+            {qs.map((question, i) => {
+              const answer = answers[question.id]
+              return <button key={question.id} type="button" aria-label={`Go to question ${i + 1}${answer?.length ? ', answered' : ', unanswered'}${flagged.has(question.id) ? ', flagged' : ''}`} aria-current={i === idx ? 'step' : undefined} onClick={() => setIdx(i)} className={cn('min-h-11 rounded text-xs',
                 i === idx ? 'ring-2 ring-aws-500' : '',
-                a?.length ? 'bg-aws-500/20' : 'bg-[var(--panel-2)]',
-                flagged.has(qq.id) && 'outline outline-1 outline-amber-500')}>{i + 1}</button>
+                answer?.length ? 'bg-aws-500/20' : 'bg-[var(--panel-2)]',
+                flagged.has(question.id) && 'outline outline-1 outline-amber-500')}>{i + 1}</button>
             })}
           </div>
           <div className="mt-2 text-[10px] text-[var(--muted)]">■ answered · □ unanswered · ⚑ flagged</div>
@@ -179,28 +189,7 @@ export function ExamRunner() {
   )
 }
 
-function computeResult(cfg: MockConfig, qs: Question[], answers: Record<string, number[]>, flagged: Set<string>, start: number) {
-  let correct = 0, unanswered = 0
-  const domainScores: Record<string, { correct: number; total: number }> = {}
-  qs.forEach((q) => {
-    const sel = answers[q.id] ?? []
-    const ok = sel.length === q.answer.length && sel.every((i) => q.answer.includes(i))
-    if (!sel.length) unanswered++
-    else if (ok) correct++
-    domainScores[q.domainId] = domainScores[q.domainId] ?? { correct: 0, total: 0 }
-    domainScores[q.domainId].total++
-    if (ok) domainScores[q.domainId].correct++
-  })
-  return {
-    id: `mock-${Date.now()}`, cert: cfg.cert, mockId: cfg.id, mockName: cfg.name, at: Date.now(),
-    durationSec: Math.round((Date.now() - start) / 1000), timeLimitSec: (cfg.timeLimitMin ?? 90) * 60,
-    total: qs.length, correct, unanswered,
-    answers: Object.fromEntries(Object.entries(answers)), flagged: [...flagged],
-    domainScores, pct: Math.round((correct / qs.length) * 100),
-  }
-}
-
-type Result = ReturnType<typeof computeResult>
+type Result = ReturnType<typeof computeExamResult>
 
 function ExamReview({ cfg, result, qs, answers, onRetake }: { cfg: MockConfig; result: Result; qs: Question[]; answers: Record<string, number[]>; onRetake: () => void }) {
   const [showAll, setShowAll] = useState(false)

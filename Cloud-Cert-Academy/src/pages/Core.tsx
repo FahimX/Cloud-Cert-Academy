@@ -1,107 +1,12 @@
 import { Link } from 'react-router-dom'
 import { useParams } from 'react-router-dom'
 import { useProgress, mutate } from '../hooks/useProgress'
-import { stats, EXAMS, DOMAINS, ALL_DOMAINS, ALL_LESSONS, ALL_QUESTIONS } from '../data'
+import { EXAMS, DOMAINS, ALL_LESSONS, ALL_QUESTIONS } from '../data'
 import { ALL_LABS } from '../data'
 import type { CertId } from '../types/content'
-import { accuracyColor, readinessLevel } from '../utils'
 
 const CERT_NAME = { aws: 'AWS Cloud Practitioner (CLF-C02)', azure: 'Azure AI-200' } as const
 const CERT_COLOR = { aws: 'text-aws-500', azure: 'text-az-500' } as const
-
-export function Dashboard() {
-  const p = useProgress()
-  const att = p.attempts
-  const correct = att.filter((a) => a.correct).length
-  const acc = att.length ? Math.round((correct / att.length) * 100) : 0
-  const rl = readinessLevel(acc)
-  const lessonsDone = Object.keys(p.completedLessons).length
-  const mocks = p.mockHistory
-  const lastMock = mocks[mocks.length - 1]
-  return (
-    <div className="mx-auto max-w-5xl space-y-6">
-      <div>
-        <h1 className="text-2xl font-bold">Dashboard</h1>
-        <p className="text-sm text-[var(--muted)]">Welcome back{p.settings.name ? `, ${p.settings.name}` : ''}. Independent certification prep — not affiliated with AWS or Microsoft.</p>
-      </div>
-      <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
-        <Card label="Questions attempted" value={att.length} sub={`${new Set(att.map((a) => a.questionId)).size} unique`} />
-        <Card label="Accuracy" value={`${acc}%`} sub={rl.label} cls={accuracyColor(acc)} />
-        <Card label="Lessons completed" value={`${lessonsDone}/${ALL_LESSONS.length}`} />
-        <Card label="Mock exams" value={mocks.length} sub={lastMock ? `Last: ${lastMock.pct}%` : 'None yet'} />
-      </div>
-      <div className="grid gap-4 md:grid-cols-2">
-        <div className="rounded-xl border bg-[var(--panel)] p-4">
-          <h2 className="mb-3 font-semibold">Certification tracks</h2>
-          <div className="space-y-3">
-            {(['aws', 'azure'] as const).map((c) => (
-              <Link key={c} to={`/${c}`} className="flex items-center justify-between rounded-lg border p-3 hover:bg-[var(--panel-2)]">
-                <div>
-                  <div className={`font-semibold ${CERT_COLOR[c]}`}>{CERT_NAME[c]}</div>
-                  <div className="text-xs text-[var(--muted)]">{stats.questions[c]} questions · {stats.lessons[c]} lessons · {stats.labs[c]} labs · verified 2026-12-07</div>
-                </div>
-                <span className="text-sm text-[var(--muted)]">→</span>
-              </Link>
-            ))}
-          </div>
-        </div>
-        <div className="rounded-xl border bg-[var(--panel)] p-4">
-          <h2 className="mb-3 font-semibold">Exam facts (verified)</h2>
-          <ul className="space-y-2 text-sm">
-            <li><b>AWS CLF-C02:</b> 65 questions (50 scored + 15 unscored), 90 min, scaled 100–1000, pass 700. Compensatory scoring.</li>
-            <li><b>Azure AI-200:</b> 120 min, ~40–60 questions (count unpublished), scaled 700/1000 pass. Replaces retired AZ-204.</li>
-            <li className="text-[var(--muted)]">Content coverage: {coverageLine()}</li>
-          </ul>
-          <div className="mt-4 flex gap-2">
-            <Link to="/practice" className="rounded-lg bg-aws-500 px-3 py-1.5 text-sm font-semibold text-black">Start practicing</Link>
-            <Link to="/exams" className="rounded-lg border px-3 py-1.5 text-sm">Mock exams</Link>
-          </div>
-        </div>
-      </div>
-      <DomainBreakdown attempts={att} />
-    </div>
-  )
-}
-
-function coverageLine() {
-  return `${stats.questions.aws}/${stats.questions.azure} questions authored vs 1000-question target per cert — see Settings → Coverage.`
-}
-
-function Card({ label, value, sub, cls }: { label: string; value: React.ReactNode; sub?: string; cls?: string }) {
-  return (
-    <div className="rounded-xl border bg-[var(--panel)] p-4">
-      <div className="text-xs text-[var(--muted)]">{label}</div>
-      <div className={`mt-1 text-2xl font-bold ${cls ?? ''}`}>{value}</div>
-      {sub && <div className="mt-1 text-xs text-[var(--muted)]">{sub}</div>}
-    </div>
-  )
-}
-
-function DomainBreakdown({ attempts }: { attempts: { questionId: string; cert: CertId; correct: boolean }[] }) {
-  const qmap = new Map(ALL_QUESTIONS.map((q) => [q.id, q]))
-  const rows = ALL_DOMAINS.map((d) => {
-    const qs = ALL_QUESTIONS.filter((q) => q.domainId === d.id)
-    const att = attempts.filter((a) => qmap.get(a.questionId)?.domainId === d.id)
-    const c = att.filter((a) => a.correct).length
-    return { name: `${d.id} ${d.name}`, total: qs.length, att: att.length, pct: att.length ? Math.round((c / att.length) * 100) : null }
-  })
-  return (
-    <div className="rounded-xl border bg-[var(--panel)] p-4">
-      <h2 className="mb-3 font-semibold">Domain mastery</h2>
-      <div className="grid gap-2 sm:grid-cols-2">
-        {rows.map((r) => (
-          <div key={r.name} className="flex items-center gap-3 text-sm">
-            <div className="w-44 truncate text-[var(--muted)]">{r.name}</div>
-            <div className="h-2 flex-1 rounded bg-[var(--panel-2)]">
-              <div className="h-2 rounded bg-aws-500" style={{ width: `${r.pct ?? 0}%` }} />
-            </div>
-            <div className="w-16 text-right text-xs">{r.pct === null ? `${r.total} q` : `${r.pct}% (${r.att})`}</div>
-          </div>
-        ))}
-      </div>
-    </div>
-  )
-}
 
 export function Track({ cert }: { cert: CertId }) {
   const exam = EXAMS[cert]
